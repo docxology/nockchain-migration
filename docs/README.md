@@ -7,6 +7,9 @@ phase driver and an interactive wizard.
   confirmation, and the failure playbook.
 - [Migration handoff](nockchain-v0-to-v1-migration-handoff.md) is the canonical
   runbook implemented by the driver.
+- [Interface reference](api/README.md) covers script arguments, internal Python
+  contracts, and the wallet subprocess boundary.
+- [Documentation assets](assets/README.md) describes the editable architecture diagram.
 - [Manuscript and build instructions](manuscript/README.md) explain the design,
   verification evidence, and how to render the manuscript.
 - [Maintenance backlog](TODO.md) records open review findings.
