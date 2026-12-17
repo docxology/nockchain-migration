@@ -7,6 +7,6 @@
 - Use the [citation metadata](../CITATION.cff) and [license](../LICENSE) for
   attribution and reuse. Identify the revision when describing the paper's
   design claims or verification record.
-- Keep this guide focused on editing and citing the public manuscript. Refer
-  changes to migration procedures or operational verification to the
-  migration maintainers.
+- Keep API claims aligned with the [source-linked interface reference](api/README.md)
+  and follow the [asset guide](assets/AGENTS.md) for diagrams. Refer changes to
+  migration procedures or operational verification to the migration maintainers.
