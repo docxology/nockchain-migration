@@ -67,14 +67,13 @@ uv run --project /path/to/nockchain-migration \
 ```
 
 Expected: `Phase 0 OK: wallet on PATH, public API reachable, workspace in use.`
-If it fails, **stop** — do not improvise an alternative build. The default
-public endpoint is `216.158.95.10:5556`; override only if needed with
-`--endpoint host:port`.
+If it fails, **stop** — do not improvise an alternative build. The installed wallet selects its public
+endpoint by default. Use `--endpoint host:port` if you need to override it.
 
 ## Phase 2 — import the legacy v0 seed phrase (HUMAN GATE)
 
-The operator types the phrase at a hidden prompt. It is never echoed, logged,
-or stored.
+The operator types the phrase at a hidden prompt. Keep diagnostics from
+this step private, especially after an import failure.
 
 ```bash
 uv run --project ... python scripts/migrate.py import \
@@ -82,9 +81,8 @@ uv run --project ... python scripts/migrate.py import \
 # → prompt: "Operator: type/paste the seed phrase now (input hidden)"
 ```
 
-The driver collects the phrase itself at that hidden prompt and invokes
-`nockchain-wallet import-keys` once; nothing is written to disk or to shell
-history. The wizard does the same in its Stage 2.
+The driver collects the phrase at that prompt and passes it to the wallet
+process for the import. The wizard uses the same boundary in its Stage 2.
 
 Then set the legacy v0 master active (it must be the active master while the
 sweep runs — that is why import happens **before** keygen):

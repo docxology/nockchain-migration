@@ -13,13 +13,15 @@ Read both before touching `src/nockchain_migration/`.
   auto-confirm mode.
 - `export-keys` output must exist, be non-empty, and be verified before the
   first broadcast in a session (`phase_5_broadcast` re-runs it).
-- Seed phrases: hidden prompt (`getpass`), single use, never logged or
-  persisted. `LOG` goes to stderr and must never receive key material.
+- Collect seed phrases through a hidden prompt (`getpass`) and keep key
+  material out of logs and saved examples. Treat wallet diagnostics from
+  key-handling steps as sensitive.
 - Canonical phase order: seed import (Phase 2) BEFORE `keygen` (Phase 3) so
   the v0 master stays active for `migrate-v0-notes`. `keygen` does not
   displace an active master, but keep the order anyway.
-- Reconciliation gate: if `sweep.reconcile` fails (migrated total ≠
-  pre-v0 balance − fees), the driver exits non-zero before any broadcast.
+- A failed `sweep.reconcile` stops the sweep and prevents the wizard from
+  reaching broadcast. The standalone broadcast path reads existing files
+  with placeholder amounts. See the [fallback issue](docs/TODO.md).
 - `parse_balance_nicks` accepts "N nicks", "N.N nocks", or a bare integer
   (nicks). If `show-balance` output format drifts, fix the parser, don't
   special-case.
@@ -34,9 +36,11 @@ Read both before touching `src/nockchain_migration/`.
 ## Verification
 
 ```bash
-uv run pytest          # unit tests, no binary/network needed
-python scripts/migrate.py phase0 --workspace /tmp/nock-test   # needs nockchain-wallet on PATH
+uv run --frozen --no-progress pytest -q
 ```
+
+The unit suite uses offline fixtures. The separate live wallet environment
+check is described in the [operator walkthrough](docs/MIGRATION_HOW_TO.md).
 
 Self-versioned repo published at `github.com/docxology/nockchain-migration` (MIT).
 Sensitive artifacts (`keys.export`, `txs/`, `*.zprv`) are gitignored — keep it
