@@ -70,15 +70,17 @@ def phase_0(workspace: Path, endpoint: str | None) -> Wallet:
 
 
 # ── Phase 2 ──────────────────────────────────────────────────────────────
-def phase_2_import_seed(wallet: Wallet, version: int = 0) -> None:
-    """Operator enters the phrase at a hidden prompt; never echoed or stored."""
-    phrase = getpass.getpass(
+def prompt_seed_phrase() -> str:
+    return getpass.getpass(
         "Operator: type/paste the seed phrase now (input hidden): "
     )
+
+
+def phase_2_import_seed(wallet: Wallet, version: int = 0) -> None:
+    """Operator enters the phrase at a hidden prompt; never echoed or stored."""
+    phrase = prompt_seed_phrase()
     try:
-        wallet.run(
-            "import-keys", "--seedphrase", phrase, "--version", str(version)
-        )
+        wallet.import_seed(phrase, version)
     finally:
         del phrase  # single use; drop the reference immediately
     log(wallet.list_master_addresses())
@@ -133,6 +135,12 @@ def phase_4_sweep(wallet: Wallet, destination: str,
 # ── Phase 5 ──────────────────────────────────────────────────────────────
 def phase_5_broadcast(wallet: Wallet, records: list[MigrationTx],
                       destination: str) -> list[str]:
+    if not records:
+        raise WalletError("no migration transactions to broadcast")
+    if not confirm_destination(destination):
+        log("Destination character-group confirmation failed — aborting "
+            "broadcast.")
+        raise SystemExit(4)
     backup = wallet.export_keys()
     log(f"Pre-broadcast backup verified: {backup}")
     tx_ids = []

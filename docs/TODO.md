@@ -20,11 +20,12 @@
   - Probe: `uv run python -c "from pathlib import Path; from nockchain_migration.sweep import parse_sweep_output; out='- signer address: X\n- fee: 137438953473 nocks 0 nicks\n- migrated amount: 0\n- tx path: txs/a.tx\n'; r=parse_sweep_output(out, Path('/tmp'))[0]; assert r.fee_nicks == 137438953473 * 65536"`.
   - Dependencies: none.
 
-- [ ] **WF-4 (P0)** `scripts/migrate.py broadcast` must not call `phase_5_broadcast` with zero-amount fallback records.
+- [x] **WF-4 (P0)** `scripts/migrate.py broadcast` must not call `phase_5_broadcast` with zero-amount fallback records.
   - Outcome: operator's per-tx confirm prompt shows the real fee and migrated amount; the informed-consent gate is meaningful.
   - Evidence: `scripts/migrate.py:62-66` calls `parse_sweep_output("", out)` which always takes the zero-fee fallback at `src/nockchain_migration/sweep.py:90-93`; `cli.py:142-143` then renders `fee 0 nicks, migrated 0 nicks` in the confirm prompt.
   - Probe: from repo root with a fake wallet shim on PATH, run `uv run python scripts/migrate.py broadcast --workspace /tmp/wf4 --destination <b58>` and confirm the per-tx prompt either aborts with "re-run sweep" or shows non-zero amounts sourced from a re-parsed sweep log; never the literal string `migrated 0 nocks` for a non-empty tx.
   - Dependencies: choose one of (a) persist parsed sweep records to a JSON sidecar during `sweep` and reload in `broadcast`, or (b) require operator to re-run `sweep` immediately before `broadcast` in the same process. Does not violate the "no batch/auto-confirm" invariant.
+  - Resolution: `sweep` now writes `sweep-records.json` to the workspace after reconciliation; `broadcast` reloads it, rejects missing/stale/unreconciled records, and `phase_5_broadcast` requires destination character-group confirmation.
 
 - [ ] **WF-5 (P2)** Reconcile README Python prerequisite with `.python-version`.
   - Outcome: docs and pin agree; new contributors are not told 3.11 is sufficient when the pin requests 3.15.

@@ -14,17 +14,19 @@ recovery procedures.
 | [`scripts/migrate_wizard.py`](../../scripts/migrate_wizard.py) | `--workspace`, optional `--endpoint`, and an optional previously recorded `--destination`. | Prompts through the migration phases in one process and carries parsed sweep records into the per-transaction confirmation prompts. |
 
 The phase driver accepts `--version` 0 or 1 for seed import and defaults to 0.
-`import` can select the supplied `--master` after import. `sweep` and
-`broadcast` require `--destination`, and `verify` requires `--master`.
-Both scripts offer `--help` for argument discovery without invoking a wallet.
+`import` can select the supplied `--master` after import. `sweep`,
+`broadcast`, and `verify` require `--destination`, and `verify` also requires
+`--master`. Both scripts offer `--help` for argument discovery without invoking
+a wallet.
 
-The wizard checks reconciliation before moving to broadcast. A standalone
-`broadcast` invocation scans the workspace's existing transaction files and
-uses fallback records with zero fee and amount fields. Those values are
-placeholders. See the [maintenance backlog](../TODO.md) for the open issue.
-The operator workflow rechecks that the backup exists and is nonempty before
-broadcast and prompts for each transaction separately. Treat wallet diagnostics
-from key-handling steps as sensitive.
+The wizard checks reconciliation before moving to broadcast. The standalone
+`sweep` writes reconciled fee and amount records to `sweep-records.json` in the
+workspace. A standalone `broadcast` reloads that record and refuses to proceed
+when it is missing, stale relative to the `.tx` files, or fails reconciliation;
+re-run the sweep if prompted. The operator workflow rechecks that the backup
+exists and is nonempty before broadcast, requires the destination
+character-group confirmation, and prompts for each transaction separately.
+Treat wallet diagnostics from key-handling steps as sensitive.
 
 ## Wallet subprocess contract
 
@@ -33,8 +35,10 @@ command in the dedicated workspace. Unless overridden, the executable is
 `nockchain-wallet` on PATH. The adapter passes a caller-supplied endpoint as a
 public-client override, captures stdout and stderr, and strips ANSI escapes
 from successful stdout. Its default subprocess timeout is 300 seconds.
-A missing binary, timed-out call, or nonzero wallet exit becomes
-`WalletError`.
+Seed imports are sent to the wallet's own hidden prompt over stdin, never in
+process arguments, and failure messages omit argument values. A missing
+workspace, missing binary, timed-out call, or nonzero wallet exit becomes
+`WalletError` with a message that distinguishes the cause.
 
 | External surface | Workspace or result |
 | --- | --- |
