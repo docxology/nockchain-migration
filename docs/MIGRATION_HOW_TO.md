@@ -23,8 +23,10 @@ uv run --project /path/to/nockchain-migration \
 ```
 
 It walks Stages 1–6 in order (environment → seed import → destination +
-backup → sweep + reconciliation → gated broadcast → verify) and skips
-already-completed stages based on live wallet state, so it is safe to re-run.
+backup → sweep + reconciliation → gated broadcast → verify). Re-running
+restarts the workflow from Stage 1 rather than skipping completed stages. Pass
+`--destination <v1-p2pkh-b58>` to reuse a previously recorded v1 address;
+otherwise Stage 3 generates a new v1 key and Stage 4 re-runs the sweep.
 The manual phase-by-phase commands below remain valid and are documented for
 operators who prefer one phase at a time.
 
@@ -81,8 +83,10 @@ uv run --project ... python scripts/migrate.py import \
 # → prompt: "Operator: type/paste the seed phrase now (input hidden)"
 ```
 
-The driver collects the phrase at that prompt and passes it to the wallet
-process for the import. The wizard uses the same boundary in its Stage 2.
+The driver collects the phrase at that hidden prompt and forwards it to the
+wallet over stdin (the wallet runs `import-keys --seedphrase` and prompts
+itself); the phrase is never placed in process arguments or error messages.
+The wizard uses the same boundary in its Stage 2.
 
 Then set the legacy v0 master active (it must be the active master while the
 sweep runs — that is why import happens **before** keygen):
@@ -137,7 +141,9 @@ What happens:
    expected migrated amounts per bucket.
 3. The driver **reconciles**: sum(expected migrated) must equal
    pre-migration balance minus fees. On mismatch it exits non-zero and
-   nothing can be broadcast. Do not bypass this check.
+   nothing can be broadcast. Do not bypass this check. After reconciliation
+   passes, the driver writes the verified fee/amount records to
+   `sweep-records.json` in the workspace for the standalone broadcast command.
 
 ## Phase 5 — broadcast (HUMAN GATE per transaction)
 
@@ -146,13 +152,20 @@ uv run ... python scripts/migrate.py broadcast \
     --workspace ~/nockchain-migration --destination <v1-p2pkh-b58>
 ```
 
+The standalone broadcast command loads `sweep-records.json` written by the
+sweep. If that record is missing, stale (the `.tx` files changed), or does not
+reconcile, the command refuses to proceed with a "re-run sweep" message.
+
 For **each** tx file, one at a time:
 
-1. The driver re-verifies `keys.export` (must exist and be non-empty).
-2. It asks you to confirm that exact file, its fee, its migrated amount, and
+1. The driver proves the destination by requiring you to type its
+   first-4/last-4 character groups back exactly; a mismatch aborts the whole
+   broadcast before any `send-tx`.
+2. The driver re-verifies `keys.export` (must exist and be non-empty).
+3. It asks you to confirm that exact file, its fee, its migrated amount, and
    the destination's first-4/last-4 groups. **Only an explicit `yes`
    broadcasts.** Anything else skips the file with a logged reason.
-3. After each broadcast, `tx-accepted` is checked. `true` = the node
+4. After each broadcast, `tx-accepted` is checked. `true` = the node
    validated the tx — necessary but **not final**; wait for canonical-chain
    inclusion. `false`/error → do NOT re-broadcast; report, wait, re-check.
 
@@ -188,6 +201,7 @@ Final human tasks (the driver prints these reminders):
 | Import OK but `list-notes` empty | wrong seed version | re-run `import` with `--version 1` |
 | Sweep finds no spendable notes | watch-only key, wrong active master, or notes already v1 | verify active master is the v0 master; wallet must hold the signing key |
 | Reconciliation mismatch at Phase 4 | fee/amount parse drift or genuine accounting error | STOP; inspect `show-tx` output manually; do not broadcast |
+| Broadcast refuses: no sweep record or stale record | sweep not run in this workspace, or `.tx` files changed | STOP; re-run Phase 4 sweep and reconcile before broadcasting |
 | `tx-accepted` false after broadcast | not yet validated or rejected | wait and re-check; never re-broadcast without a decision |
 | Build fails | toolchain mismatch | follow the repo's `rust-toolchain` pin; report exact error |
 | Any command conflicts with the wallet README | README is Tier-1 canonical | surface the discrepancy before proceeding |

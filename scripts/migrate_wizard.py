@@ -7,14 +7,14 @@ typed at a hidden prompt that no log, transcript, or history records:
     uv run --project <repo> python scripts/migrate_wizard.py \
         --workspace ~/nockchain-migration
 
-Every irreversible step is an explicit yes/no prompt. The wizard can be
-re-run safely: completed, non-destructive stages are skipped based on live
-wallet state (it asks the wallet, not a state file).
+Every irreversible step is an explicit yes/no prompt. Re-running restarts the
+workflow from Stage 1 rather than skipping completed stages. Pass
+`--destination` to reuse a previously recorded v1 address; otherwise Stage 3
+generates a new v1 key and Stage 4 re-runs the sweep.
 """
 from __future__ import annotations
 
 import argparse
-import getpass
 import sys
 from pathlib import Path
 
@@ -106,9 +106,11 @@ def stage_seed(wallet: Wallet) -> str:
     if nicks == 0:
         print("✗ Balance is zero. Wrong seed version or wrong master?")
         if confirm("Re-import the same phrase as --version 1?"):
-            wallet.run("import-keys", "--seedphrase",
-                       getpass.getpass("seed phrase (hidden): "),
-                       "--version", "1")
+            phrase = cli.prompt_seed_phrase()
+            try:
+                wallet.import_seed(phrase, 1)
+            finally:
+                del phrase
             return stage_seed(wallet)  # re-run identification with both masters
         raise SystemExit(2)
     if not confirm(f"Pre-migration v0 balance is {format_amount(nicks)}. "
@@ -118,13 +120,11 @@ def stage_seed(wallet: Wallet) -> str:
 
 
 def _import_and_pick(wallet: Wallet, existing: list[str]) -> str:
-    phrase = getpass.getpass(
-        "Operator: type/paste your seed phrase now (input hidden): ")
+    phrase = cli.prompt_seed_phrase()
     version = ask("Seed version — 0 if generated before Oct 15 2025, "
                   "else 1", default="0")
     try:
-        wallet.run("import-keys", "--seedphrase", phrase,
-                   "--version", str(version))
+        wallet.import_seed(phrase, int(version))
     finally:
         del phrase
     masters = [m for m in addresses(wallet.list_master_addresses())

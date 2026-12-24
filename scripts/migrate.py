@@ -20,7 +20,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from nockchain_migration import cli  # noqa: E402
-from nockchain_migration.sweep import parse_sweep_output  # noqa: E402
+from nockchain_migration.sweep import (  # noqa: E402
+    SIDECAR_NAME, SweepRecordError, load_sweep_records, save_sweep_records)
 from nockchain_migration.wallet import Wallet  # noqa: E402
 
 
@@ -34,7 +35,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--version", type=int, default=0, choices=[0, 1],
                     help="seed-phrase version for import (fallback: re-import 1)")
     ap.add_argument("--destination", default=None,
-                    help="v1 P2PKH base58 destination (sweep/broadcast)")
+                    help="v1 P2PKH base58 destination (sweep/broadcast/verify)")
     ap.add_argument("--master", default=None,
                     help="v0 master address (import activation / verify)")
     args = ap.parse_args(argv)
@@ -42,6 +43,11 @@ def main(argv: list[str]) -> int:
     if args.command == "phase0":
         cli.phase_0(args.workspace, args.endpoint)
         return 0
+
+    if args.command in {"sweep", "broadcast", "verify"} and not args.destination:
+        ap.error("--destination is required for sweep/broadcast/verify")
+    if args.command == "verify" and not args.master:
+        ap.error("--master (v0 master address) is required for verify")
 
     wallet = Wallet(workspace=args.workspace, public_endpoint=args.endpoint)
 
@@ -51,23 +57,23 @@ def main(argv: list[str]) -> int:
             cli.phase_2_set_active(wallet, args.master)
         return 0
 
-    if args.command in {"sweep", "broadcast"} and not args.destination:
-        ap.error("--destination is required for sweep/broadcast")
-
     if args.command == "sweep":
         balance = cli.parse_balance_nicks(wallet.show_balance())
-        cli.phase_4_sweep(wallet, args.destination, balance)
+        records = cli.phase_4_sweep(wallet, args.destination, balance)
+        save_sweep_records(wallet.workspace / SIDECAR_NAME, records, balance)
         return 0
 
     if args.command == "broadcast":
-        out = wallet.workspace / "txs"
-        records = parse_sweep_output("", out)
+        try:
+            records = load_sweep_records(
+                wallet.workspace / SIDECAR_NAME, wallet.workspace / "txs")
+        except SweepRecordError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 2
         cli.phase_5_broadcast(wallet, records, args.destination)
         return 0
 
-    if not args.master:
-        ap.error("--master (v0 master address) is required for verify")
-    cli.phase_6_verify(wallet, args.destination or "", args.master)
+    cli.phase_6_verify(wallet, args.destination, args.master)
     return 0
 
 

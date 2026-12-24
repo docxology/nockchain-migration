@@ -8,7 +8,9 @@ import sys as _sys
 _sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[1] / "scripts"))
 
 from nockchain_migration.confirm import address_groups, confirm, confirm_destination
-from nockchain_migration.sweep import MigrationTx, parse_sweep_output, reconcile, summary_table
+from nockchain_migration.sweep import (
+    MigrationTx, SweepRecordError, load_sweep_records, parse_sweep_output,
+    reconcile, save_sweep_records, summary_table)
 from nockchain_migration.units import NICKS_PER_NOCK, format_amount, nicks_to_nocks
 from nockchain_migration.wallet import Wallet, WalletError
 
@@ -175,3 +177,165 @@ Wallet balance from block DEMOBLOCK1 at height 142.733
     assert parse_balance_nicks("Balance: 1.5 nocks 0 nicks") == 98304
     assert parse_balance_nicks("Balance: 0 nicks") == 0
     assert parse_balance_nicks("Balance (raw): 8000010400 nicks") == 8000010400
+
+
+# ── seed handling (no argv, no leak in errors) ───────────────────────────
+def test_import_seed_passes_phrase_over_stdin_not_argv(tmp_path, monkeypatch):
+    from nockchain_migration import cli
+
+    calls = []
+
+    def fake_run(self, *args, **kwargs):
+        calls.append((args, kwargs))
+        return ""
+
+    monkeypatch.setattr(Wallet, "run", fake_run)
+    monkeypatch.setattr(cli, "prompt_seed_phrase", lambda: "FAKE-SEED-PHRASE")
+    cli.phase_2_import_seed(Wallet(workspace=tmp_path), version=0)
+
+    args, kwargs = calls[0]
+    assert "import-keys" in args and "--seedphrase" in args
+    assert "FAKE-SEED-PHRASE" not in " ".join(args)
+    assert kwargs["input_text"] == "FAKE-SEED-PHRASE\n"
+
+
+def test_import_seed_error_redacts_phrase(tmp_path, monkeypatch):
+    def fake_run(self, *args, **kwargs):
+        raise WalletError("import-keys failed (1):\nFAKE-SEED-PHRASE leaked")
+
+    monkeypatch.setattr(Wallet, "run", fake_run)
+    wallet = Wallet(workspace=tmp_path)
+    with pytest.raises(WalletError) as exc:
+        wallet.import_seed("FAKE-SEED-PHRASE", 0)
+    assert "FAKE-SEED-PHRASE" not in str(exc.value)
+    assert "[REDACTED]" in str(exc.value)
+
+
+def test_run_error_omits_argument_values(tmp_path, monkeypatch):
+    import subprocess
+
+    def fake_run(cmd, **kwargs):
+        return subprocess.CompletedProcess(cmd, 1, "", "boom")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    wallet = Wallet(workspace=tmp_path)
+    with pytest.raises(WalletError, match="import-keys failed") as exc:
+        wallet.run("import-keys", "TOPSECRET-VALUE")
+    assert "TOPSECRET-VALUE" not in str(exc.value)
+
+
+# ── standalone broadcast sidecar and gates ───────────────────────────────
+def _write_tx(txs: Path, name: str = "a.tx") -> Path:
+    txs.mkdir(parents=True, exist_ok=True)
+    path = txs / name
+    path.write_text("tx")
+    return path
+
+
+def test_sweep_sidecar_roundtrip(tmp_path):
+    txs = tmp_path / "txs"
+    tx = _write_tx(txs)
+    records = [MigrationTx(tx, fee_nicks=500, expected_nicks=1000)]
+    manifest = tmp_path / "sweep-records.json"
+    save_sweep_records(manifest, records, pre_v0_balance_nicks=1500)
+    assert load_sweep_records(manifest, txs) == records
+
+
+def test_sweep_sidecar_missing_refuses(tmp_path):
+    txs = tmp_path / "txs"
+    txs.mkdir()
+    with pytest.raises(SweepRecordError, match="run `migrate.py sweep` first"):
+        load_sweep_records(tmp_path / "sweep-records.json", txs)
+
+
+def test_sweep_sidecar_stale_after_tx_change(tmp_path):
+    txs = tmp_path / "txs"
+    tx = _write_tx(txs)
+    manifest = tmp_path / "sweep-records.json"
+    save_sweep_records(
+        manifest, [MigrationTx(tx, 500, 1000)], pre_v0_balance_nicks=1500)
+    tx.write_text("changed-and-longer")
+    with pytest.raises(SweepRecordError, match="stale"):
+        load_sweep_records(manifest, txs)
+
+
+def test_migrate_broadcast_refuses_missing_sweep_record(tmp_path, capsys,
+                                                        monkeypatch):
+    import migrate
+
+    def fail_run(self, *args, **kwargs):
+        raise AssertionError("wallet must not be invoked")
+
+    monkeypatch.setattr(Wallet, "run", fail_run)
+    rc = migrate.main(
+        ["broadcast", "--workspace", str(tmp_path), "--destination", ADDR])
+    assert rc == 2
+    assert "run `migrate.py sweep` first" in capsys.readouterr().err
+
+
+def test_phase_5_prompt_shows_reconciled_amounts(tmp_path, monkeypatch):
+    from nockchain_migration import cli
+
+    class StubWallet:
+        workspace = tmp_path
+
+        def export_keys(self):
+            return tmp_path / "keys.export"
+
+        def send_tx(self, path):
+            raise AssertionError("should not broadcast")
+
+        def tx_accepted(self, tx_id):
+            return True
+
+    prompts = []
+    monkeypatch.setattr(cli, "confirm_destination", lambda d: True)
+    monkeypatch.setattr(cli, "confirm",
+                        lambda p: (prompts.append(p), False)[1])
+    tx = _write_tx(tmp_path / "txs")
+    records = [MigrationTx(
+        tx, fee_nicks=7 * NICKS_PER_NOCK + 8192, expected_nicks=123456)]
+    cli.phase_5_broadcast(StubWallet(), records, ADDR)
+    assert f"fee {format_amount(records[0].fee_nicks)}" in prompts[0]
+    assert f"migrated {format_amount(records[0].expected_nicks)}" in prompts[0]
+
+
+def test_phase_5_aborts_without_destination_confirmation(tmp_path,
+                                                         monkeypatch):
+    from nockchain_migration import cli
+
+    class StubWallet:
+        workspace = tmp_path
+
+        def export_keys(self):
+            raise AssertionError("backup must not run after failed gate")
+
+        def send_tx(self, path):
+            raise AssertionError("send_tx must not be called")
+
+    monkeypatch.setattr(cli, "confirm_destination", lambda d: False)
+    monkeypatch.setattr(cli, "confirm", lambda p: True)
+    tx = _write_tx(tmp_path / "txs")
+    with pytest.raises(SystemExit):
+        cli.phase_5_broadcast(StubWallet(), [MigrationTx(tx, 1, 2)], ADDR)
+
+
+# ── CLI validation and workspace diagnosis ───────────────────────────────
+def test_verify_requires_destination(tmp_path, monkeypatch, capsys):
+    import migrate
+
+    def fail_wallet(*args, **kwargs):
+        raise AssertionError("Wallet must not be constructed")
+
+    monkeypatch.setattr(migrate, "Wallet", fail_wallet)
+    with pytest.raises(SystemExit) as exc:
+        migrate.main([
+            "verify", "--workspace", str(tmp_path), "--master", "V0MASTER"])
+    assert exc.value.code == 2
+    assert "--destination" in capsys.readouterr().err
+
+
+def test_missing_workspace_reports_workspace(tmp_path):
+    wallet = Wallet(workspace=tmp_path / "does-not-exist")
+    with pytest.raises(WalletError, match="workspace directory does not exist"):
+        wallet.list_notes()

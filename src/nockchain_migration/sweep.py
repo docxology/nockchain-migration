@@ -8,6 +8,7 @@ the expected migration total against the pre-migration v0 balance minus fees.
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -102,6 +103,86 @@ def reconcile(
     total_migrated = sum(r.expected_nicks for r in records)
     expected = pre_v0_balance_nicks - total_fees
     return abs(total_migrated - expected) <= tolerance_nicks
+
+
+SIDECAR_NAME = "sweep-records.json"
+
+
+class SweepRecordError(RuntimeError):
+    pass
+
+
+def save_sweep_records(manifest_path: Path, records: list[MigrationTx],
+                       pre_v0_balance_nicks: int) -> Path:
+    """Persist reconciled sweep records so standalone broadcast can reuse them."""
+    payload: dict = {
+        "version": 1,
+        "pre_v0_balance_nicks": pre_v0_balance_nicks,
+        "records": [],
+    }
+    for record in records:
+        if not record.tx_path.exists():
+            raise SweepRecordError(f"missing tx file: {record.tx_path}")
+        stat = record.tx_path.stat()
+        payload["records"].append({
+            "tx_name": record.tx_path.name,
+            "fee_nicks": record.fee_nicks,
+            "expected_nicks": record.expected_nicks,
+            "size": stat.st_size,
+            "mtime_ns": stat.st_mtime_ns,
+        })
+    manifest_path.write_text(json.dumps(payload, indent=2) + "\n")
+    return manifest_path
+
+
+def load_sweep_records(manifest_path: Path,
+                       txs_dir: Path) -> list[MigrationTx]:
+    """Load sidecar records, refusing missing/stale/unreconciled state."""
+    if not manifest_path.exists():
+        raise SweepRecordError(
+            "no sweep record found — run `migrate.py sweep` first"
+        )
+    try:
+        payload = json.loads(manifest_path.read_text())
+    except (OSError, json.JSONDecodeError) as exc:
+        raise SweepRecordError(f"cannot read sweep record: {exc}") from exc
+    if payload.get("version") != 1:
+        raise SweepRecordError("unsupported sweep record version")
+    records: list[MigrationTx] = []
+    for item in payload.get("records", []):
+        try:
+            name = str(item["tx_name"])
+            fee_nicks = int(item["fee_nicks"])
+            expected_nicks = int(item["expected_nicks"])
+            size = int(item["size"])
+            mtime_ns = int(item["mtime_ns"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise SweepRecordError(f"malformed sweep record: {exc}") from exc
+        path = txs_dir / name
+        if not path.exists():
+            raise SweepRecordError(
+                f"sweep record is stale: missing {name} — re-run sweep"
+            )
+        stat = path.stat()
+        if stat.st_size != size or stat.st_mtime_ns != mtime_ns:
+            raise SweepRecordError(
+                f"sweep record is stale: {name} changed — re-run sweep"
+            )
+        records.append(MigrationTx(path, fee_nicks, expected_nicks))
+    if not records:
+        raise SweepRecordError(
+            "sweep record contains no transactions — re-run sweep"
+        )
+    try:
+        pre_v0_balance_nicks = int(payload["pre_v0_balance_nicks"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise SweepRecordError(f"malformed sweep record: {exc}") from exc
+    if pre_v0_balance_nicks < 0 or not reconcile(
+            records, pre_v0_balance_nicks):
+        raise SweepRecordError(
+            "sweep record failed reconciliation — re-run sweep"
+        )
+    return records
 
 
 def summary_table(records: list[MigrationTx]) -> str:

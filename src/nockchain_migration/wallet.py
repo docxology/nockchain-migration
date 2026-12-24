@@ -22,10 +22,29 @@ _ANSI = re.compile(
     r"\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))"
 )
 
+# Flags that take a following value when building diagnostic labels.
+_VALUE_FLAGS = {"--client", "--public-grpc-server-addr"}
+
 
 def _strip_ansi(text: str) -> str:
     """The wallet colorizes even captured (non-TTY) output; parse clean."""
     return _ANSI.sub("", text)
+
+
+def _subcommand(args: tuple[str, ...]) -> str:
+    """Return only the command name so argv values (e.g. seeds) stay out of errors."""
+    skip = False
+    for token in args:
+        if skip:
+            skip = False
+            continue
+        if token in _VALUE_FLAGS:
+            skip = True
+            continue
+        if token.startswith("-"):
+            continue
+        return token
+    return ""
 
 
 @dataclass(frozen=True)
@@ -36,27 +55,47 @@ class Wallet:
     binary: str = "nockchain-wallet"
     public_endpoint: str | None = None  # default public endpoint if unset
 
-    def run(self, *args: str, timeout: float = 300.0) -> str:
+    def run(self, *args: str, timeout: float = 300.0,
+            input_text: str | None = None) -> str:
+        if not self.workspace.is_dir():
+            raise WalletError(
+                f"workspace directory does not exist: {self.workspace} — "
+                "create it and see runbook Phase 0"
+            )
         cmd = [self.binary, *args]
         if self.public_endpoint:
             cmd = [self.binary, "--client", "public",
                    "--public-grpc-server-addr", self.public_endpoint, *args]
+        label = f"{self.binary} {_subcommand(args)}".strip()
         try:
             proc = subprocess.run(
                 cmd, cwd=self.workspace, capture_output=True, text=True,
-                timeout=timeout,
+                timeout=timeout, input=input_text,
             )
         except FileNotFoundError as exc:
             raise WalletError(
                 f"{self.binary} not on PATH — see runbook Phase 0"
             ) from exc
         except subprocess.TimeoutExpired as exc:
-            raise WalletError(f"timed out: {' '.join(cmd)}") from exc
+            raise WalletError(f"timed out: {label}") from exc
         if proc.returncode != 0:
             raise WalletError(
-                f"{' '.join(cmd)} failed ({proc.returncode}):\n{proc.stderr.strip()}"
+                f"{label} failed ({proc.returncode}):\n{proc.stderr.strip()}"
             )
         return _strip_ansi(proc.stdout)
+
+    def import_seed(self, phrase: str, version: int) -> str:
+        """Import a seed via the wallet's own prompt (stdin, never argv)."""
+        try:
+            return self.run(
+                "import-keys", "--seedphrase", "--version", str(version),
+                input_text=phrase + "\n",
+            )
+        except WalletError as exc:
+            message = str(exc)
+            if phrase:
+                message = message.replace(phrase, "[REDACTED]")
+            raise WalletError(message) from None
 
     # ── read-only queries ────────────────────────────────────────────────
     def list_master_addresses(self) -> str:
