@@ -33,7 +33,7 @@ phase driver and an interactive wizard.
 ## Development verification
 
 The package declares Python 3.11 or later. The checkout's
-[`.python-version`](../.python-version) selects Python 3.15 for the default
+[`.python-version`](../.python-version) pins Python 3.15.2 for the default
 `uv` workflow. Run the same locked test command as [CI](../.github/workflows/ci.yml)
 from the repository root.
 

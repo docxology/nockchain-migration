@@ -108,7 +108,10 @@ class Wallet:
         return self.run("show-balance")
 
     def tx_accepted(self, tx_id: str) -> bool:
-        out = self.run("--client", "public", "tx-accepted", tx_id).strip().lower()
+        args = ("tx-accepted", tx_id)
+        if not self.public_endpoint:
+            args = ("--client", "public", *args)
+        out = self.run(*args).strip().lower()
         return out.endswith("true")
 
     # ── gated mutations ──────────────────────────────────────────────────

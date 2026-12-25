@@ -16,7 +16,9 @@ Security invariants enforced here, not by convention:
 from __future__ import annotations
 
 import getpass
+import re
 import sys
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 from .confirm import address_groups, confirm, confirm_destination
@@ -35,21 +37,22 @@ def parse_balance_nicks(text: str) -> int:
     """Extract a raw nick total from show-balance output.
 
     Wallet format: 'Balance: 120000 nocks 0 nicks' — BOTH components must
-    be summed. A bare integer is interpreted as nicks. Previously this
-    grabbed only the nicks component ('0') and misread a 120,000-nock
-    balance as zero.
+    be summed. A bare integer is interpreted as nicks. 'Balance (raw)'
+    wins when present: it is the wallet's exact nick total and must not be
+    added to the nock/nicks line. Decimal keeps large balances exact.
     """
-    import re
-
-    nocks_m = re.search(r"([0-9]+(?:\.[0-9]+)?)\s*nocks", text)
-    nicks_m = re.search(r"([0-9]+)\s*nicks", text)
+    raw_m = re.search(r"Balance \(raw\):\s*([0-9]+)", text)
+    if raw_m:
+        return int(raw_m.group(1))
+    nocks_m = re.search(r"([0-9]+(?:\.[0-9]+)?)\s*nocks?\b", text)
+    nicks_m = re.search(r"\b([0-9]+)\s*nicks?\b", text)
     if nocks_m or nicks_m:
-        nocks = float(nocks_m.group(1)) if nocks_m else 0.0
+        nocks = Decimal(nocks_m.group(1)) if nocks_m else Decimal(0)
         nicks = int(nicks_m.group(1)) if nicks_m else 0
-        return int(round(nocks * NICKS_PER_NOCK)) + nicks
-    m = re.search(r"Balance \(raw\):\s*([0-9]+)", text)
-    if m:
-        return int(m.group(1))
+        nock_nicks = int(
+            (nocks * NICKS_PER_NOCK).to_integral_value(rounding=ROUND_HALF_UP)
+        )
+        return nock_nicks + nicks
     m = re.search(r"\b([0-9]+)\b", text)
     if m:
         return int(m.group(1))
@@ -155,12 +158,18 @@ def phase_5_broadcast(wallet: Wallet, records: list[MigrationTx],
         out = wallet.send_tx(r.tx_path)
         tx_id = out.strip().splitlines()[-1].strip() if out.strip() else ""
         log(f"Broadcast tx id: {tx_id}")
-        accepted = None
         if tx_id:
-            accepted = wallet.tx_accepted(tx_id)
-            log(f"tx-accepted: {accepted} (validated ≠ canonical; wait for "
-                "chain inclusion before declaring victory)")
+            try:
+                accepted = wallet.tx_accepted(tx_id)
+                log(f"tx-accepted: {accepted} (validated ≠ canonical; wait for "
+                    "chain inclusion before declaring victory)")
+            except WalletError as exc:
+                log(f"tx-accepted check unavailable: {exc}\n"
+                    "This does NOT mean the broadcast failed; verify the v1 "
+                    "balance manually before declaring victory.")
         tx_ids.append(tx_id)
+    if not tx_ids:
+        log("No transactions were broadcast (all declined).")
     return tx_ids
 
 

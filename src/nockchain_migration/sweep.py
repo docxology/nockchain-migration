@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 from .units import NICKS_PER_NOCK
@@ -61,7 +62,8 @@ def _field_nicks(combined: re.Pattern[str], plain: re.Pattern[str],
         return 0
     value, unit = m.group(1), m.group(2)
     if unit and unit.startswith("nock"):
-        return int(round(float(value) * NICKS_PER_NOCK))
+        nocks = Decimal(value) * NICKS_PER_NOCK
+        return int(nocks.to_integral_value(rounding=ROUND_HALF_UP))
     return int(value)  # bare nicks (real v0.1.15 format) or explicit nicks
 
 
@@ -113,10 +115,18 @@ class SweepRecordError(RuntimeError):
 
 
 def save_sweep_records(manifest_path: Path, records: list[MigrationTx],
-                       pre_v0_balance_nicks: int) -> Path:
-    """Persist reconciled sweep records so standalone broadcast can reuse them."""
+                       pre_v0_balance_nicks: int,
+                       destination: str) -> Path:
+    """Persist reconciled sweep records so standalone broadcast can reuse them.
+
+    The destination is bound into the sidecar so a later broadcast cannot
+    confirm a different address than the one the signed transactions pay.
+    """
+    if not destination:
+        raise SweepRecordError("sweep destination is required")
     payload: dict = {
-        "version": 1,
+        "version": 2,
+        "destination": destination,
         "pre_v0_balance_nicks": pre_v0_balance_nicks,
         "records": [],
     }
@@ -135,9 +145,14 @@ def save_sweep_records(manifest_path: Path, records: list[MigrationTx],
     return manifest_path
 
 
-def load_sweep_records(manifest_path: Path,
-                       txs_dir: Path) -> list[MigrationTx]:
-    """Load sidecar records, refusing missing/stale/unreconciled state."""
+def load_sweep_records(manifest_path: Path, txs_dir: Path,
+                       expected_destination: str | None = None
+                       ) -> list[MigrationTx]:
+    """Load sidecar records, refusing missing/stale/unreconciled state.
+
+    When ``expected_destination`` is supplied (standalone broadcast), the
+    recorded sweep destination must match it exactly.
+    """
     if not manifest_path.exists():
         raise SweepRecordError(
             "no sweep record found — run `migrate.py sweep` first"
@@ -146,8 +161,20 @@ def load_sweep_records(manifest_path: Path,
         payload = json.loads(manifest_path.read_text())
     except (OSError, json.JSONDecodeError) as exc:
         raise SweepRecordError(f"cannot read sweep record: {exc}") from exc
-    if payload.get("version") != 1:
-        raise SweepRecordError("unsupported sweep record version")
+    if payload.get("version") != 2:
+        raise SweepRecordError(
+            "unsupported sweep record version — re-run sweep"
+        )
+    destination = payload.get("destination")
+    if not isinstance(destination, str) or not destination:
+        raise SweepRecordError(
+            "malformed sweep record: missing destination — re-run sweep"
+        )
+    if expected_destination is not None and expected_destination != destination:
+        raise SweepRecordError(
+            f"sweep destination mismatch: sweep recorded {destination}, "
+            f"but broadcast was given {expected_destination} — re-run sweep"
+        )
     records: list[MigrationTx] = []
     for item in payload.get("records", []):
         try:

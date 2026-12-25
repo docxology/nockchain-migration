@@ -11,3 +11,8 @@ gates and the failure playbook.
 
 Start with the [documentation index](docs/README.md) for the runbook, code map,
 test command, and [manuscript source and build instructions](docs/manuscript/README.md).
+
+## Prerequisites
+
+Python 3.15.2 (pinned in `.python-version`) and `uv`. Run the locked offline
+test suite with `uv run --frozen --no-progress pytest -q`.

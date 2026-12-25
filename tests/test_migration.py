@@ -1,11 +1,10 @@
 """Tests for pure migration logic. No wallet binary, no network, no mocks of
 the wallet itself — the wrapper is thin and gated by construction."""
 
+import json
 from pathlib import Path
 
 import pytest
-import sys as _sys
-_sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[1] / "scripts"))
 
 from nockchain_migration.confirm import address_groups, confirm, confirm_destination
 from nockchain_migration.sweep import (
@@ -155,11 +154,13 @@ def test_addresses_extractor_filters_base58():
     from migrate_wizard import addresses
 
     addr = "3uPqrs9wXyZ1abcdefghijKmnopQRStuv"
-    out = f"Master 1: {addr}\nzprvSECRETKEYSTRING00000\nnote: 12nicks"
+    zprv = "zprv" + "1" * 100
+    tx_id = "9" * 64
+    out = f"Master 1: {addr}\nzprv: {zprv}\ntx id: {tx_id}\nnote: 12nicks"
     got = addresses(out)
-    assert addr in got
-    assert "12nicks" not in got  # too short
-    assert not any("SECRETKEY" in t for t in got)  # I (excluded) splits the zprv run
+    assert got == [addr]
+    assert zprv not in got
+    assert tx_id not in got
 
 
 # ── balance parsing (regression: nocks+nicks components must sum) ───────
@@ -177,6 +178,25 @@ Wallet balance from block DEMOBLOCK1 at height 142.733
     assert parse_balance_nicks("Balance: 1.5 nocks 0 nicks") == 98304
     assert parse_balance_nicks("Balance: 0 nicks") == 0
     assert parse_balance_nicks("Balance (raw): 8000010400 nicks") == 8000010400
+
+
+def test_parse_balance_singular_units_and_raw_precedence():
+    from nockchain_migration.cli import parse_balance_nicks
+
+    assert parse_balance_nicks("Balance: 1 nock 0 nicks") == 65536
+    assert parse_balance_nicks("Balance: 1 nock") == 65536
+    assert parse_balance_nicks("Balance: 1 nocks 1 nick") == 65537
+    # The raw line is the exact total; never add it to the nock line.
+    assert parse_balance_nicks(
+        "Balance: 5 nocks\nBalance (raw): 327680 nicks") == 327680
+
+
+def test_parse_balance_large_value_is_exact():
+    from nockchain_migration.cli import parse_balance_nicks
+
+    nocks = 137438953473
+    assert parse_balance_nicks(f"Balance: {nocks} nocks 1 nicks") == (
+        nocks * NICKS_PER_NOCK + 1)
 
 
 # ── seed handling (no argv, no leak in errors) ───────────────────────────
@@ -237,8 +257,23 @@ def test_sweep_sidecar_roundtrip(tmp_path):
     tx = _write_tx(txs)
     records = [MigrationTx(tx, fee_nicks=500, expected_nicks=1000)]
     manifest = tmp_path / "sweep-records.json"
-    save_sweep_records(manifest, records, pre_v0_balance_nicks=1500)
+    save_sweep_records(manifest, records, 1500, destination=ADDR)
     assert load_sweep_records(manifest, txs) == records
+
+
+def test_sweep_sidecar_binds_destination(tmp_path):
+    txs = tmp_path / "txs"
+    tx = _write_tx(txs)
+    manifest = tmp_path / "sweep-records.json"
+    save_sweep_records(
+        manifest, [MigrationTx(tx, 500, 1000)], 1500, destination=ADDR)
+    payload = json.loads(manifest.read_text())
+    assert payload["version"] == 2
+    assert payload["destination"] == ADDR
+    assert load_sweep_records(manifest, txs, expected_destination=ADDR)
+    other = "3uPqrs9wXyZ1abcdefghijKmnopQRSxyz"
+    with pytest.raises(SweepRecordError, match="re-run sweep"):
+        load_sweep_records(manifest, txs, expected_destination=other)
 
 
 def test_sweep_sidecar_missing_refuses(tmp_path):
@@ -253,7 +288,7 @@ def test_sweep_sidecar_stale_after_tx_change(tmp_path):
     tx = _write_tx(txs)
     manifest = tmp_path / "sweep-records.json"
     save_sweep_records(
-        manifest, [MigrationTx(tx, 500, 1000)], pre_v0_balance_nicks=1500)
+        manifest, [MigrationTx(tx, 500, 1000)], 1500, destination=ADDR)
     tx.write_text("changed-and-longer")
     with pytest.raises(SweepRecordError, match="stale"):
         load_sweep_records(manifest, txs)
@@ -271,6 +306,28 @@ def test_migrate_broadcast_refuses_missing_sweep_record(tmp_path, capsys,
         ["broadcast", "--workspace", str(tmp_path), "--destination", ADDR])
     assert rc == 2
     assert "run `migrate.py sweep` first" in capsys.readouterr().err
+
+
+def test_migrate_broadcast_refuses_mismatched_destination(tmp_path, capsys,
+                                                          monkeypatch):
+    import migrate
+    from nockchain_migration.sweep import SIDECAR_NAME
+
+    txs = tmp_path / "txs"
+    tx = _write_tx(txs)
+    save_sweep_records(
+        tmp_path / SIDECAR_NAME, [MigrationTx(tx, 500, 1000)], 1500, ADDR)
+
+    def fail_run(self, *args, **kwargs):
+        raise AssertionError("wallet must not be invoked")
+
+    monkeypatch.setattr(Wallet, "run", fail_run)
+    other = "3uPqrs9wXyZ1abcdefghijKmnopQRSxyz"
+    rc = migrate.main([
+        "broadcast", "--workspace", str(tmp_path), "--destination", other])
+    assert rc == 2
+    err = capsys.readouterr().err
+    assert "destination mismatch" in err and "re-run sweep" in err
 
 
 def test_phase_5_prompt_shows_reconciled_amounts(tmp_path, monkeypatch):
@@ -320,6 +377,58 @@ def test_phase_5_aborts_without_destination_confirmation(tmp_path,
         cli.phase_5_broadcast(StubWallet(), [MigrationTx(tx, 1, 2)], ADDR)
 
 
+def test_phase_5_continues_when_tx_accepted_fails(tmp_path, monkeypatch):
+    from nockchain_migration import cli
+
+    sent = []
+
+    class StubWallet:
+        workspace = tmp_path
+
+        def export_keys(self):
+            return tmp_path / "keys.export"
+
+        def send_tx(self, path):
+            sent.append(path.name)
+            return f"ack {path.name}\nTX-{path.name}"
+
+        def tx_accepted(self, tx_id):
+            raise WalletError("node unreachable")
+
+    monkeypatch.setattr(cli, "confirm_destination", lambda d: True)
+    monkeypatch.setattr(cli, "confirm", lambda p: True)
+    tx_a = _write_tx(tmp_path / "txs", "a.tx")
+    tx_b = _write_tx(tmp_path / "txs", "b.tx")
+    tx_ids = cli.phase_5_broadcast(
+        StubWallet(),
+        [MigrationTx(tx_a, 1, 2), MigrationTx(tx_b, 1, 2)],
+        ADDR,
+    )
+    assert sent == ["a.tx", "b.tx"]
+    assert tx_ids == ["TX-a.tx", "TX-b.tx"]
+
+
+def test_tx_accepted_uses_one_client_flag_with_endpoint(tmp_path, monkeypatch):
+    import subprocess
+
+    commands = []
+
+    def fake_run(cmd, **kwargs):
+        commands.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, "true\n", "")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    wallet = Wallet(workspace=tmp_path, public_endpoint="example:1234")
+    assert wallet.tx_accepted("TXID")
+    assert commands[0].count("--client") == 1
+    assert commands[0].count("--public-grpc-server-addr") == 1
+    assert "tx-accepted" in commands[0] and "TXID" in commands[0]
+
+    commands.clear()
+    assert Wallet(workspace=tmp_path).tx_accepted("TXID")
+    assert commands[0].count("--client") == 1
+
+
 # ── CLI validation and workspace diagnosis ───────────────────────────────
 def test_verify_requires_destination(tmp_path, monkeypatch, capsys):
     import migrate
@@ -339,3 +448,115 @@ def test_missing_workspace_reports_workspace(tmp_path):
     wallet = Wallet(workspace=tmp_path / "does-not-exist")
     with pytest.raises(WalletError, match="workspace directory does not exist"):
         wallet.list_notes()
+
+
+# ── wizard broadcast and verification gates ──────────────────────────────
+class _WizardWallet:
+    def __init__(self, tmp_path, v1_balance, v0_balance):
+        self.workspace = tmp_path
+        self.v1_balance = v1_balance
+        self.v0_balance = v0_balance
+        self.active = None
+        self.sent = []
+
+    def run(self, *args):
+        if args and args[0] == "set-active-master-address":
+            self.active = args[1]
+        return ""
+
+    def list_notes(self):
+        return ""
+
+    def show_balance(self):
+        return self.v1_balance if self.active == ADDR else self.v0_balance
+
+    def export_keys(self):
+        return self.workspace / "keys.export"
+
+    def send_tx(self, path):
+        self.sent.append(path.name)
+        return "ack\n" + "1" * 44
+
+    def tx_accepted(self, tx_id):
+        return True
+
+
+def test_wizard_all_declined_broadcast_exits(tmp_path, monkeypatch):
+    import migrate_wizard as wizard
+
+    tx = _write_tx(tmp_path / "txs")
+    wallet = _WizardWallet(tmp_path, "Balance: 0 nicks", "Balance: 0 nicks")
+    monkeypatch.setattr(wizard, "confirm", lambda p: False)
+    state = {
+        "destination": ADDR,
+        "records": [MigrationTx(tx, 1, 2)],
+    }
+    with pytest.raises(SystemExit) as exc:
+        wizard.stage_broadcast(wallet, state)
+    assert exc.value.code != 0
+    assert wallet.sent == []
+
+
+def test_wizard_partial_broadcast_is_recorded(tmp_path, monkeypatch):
+    import migrate_wizard as wizard
+
+    tx_a = _write_tx(tmp_path / "txs", "a.tx")
+    tx_b = _write_tx(tmp_path / "txs", "b.tx")
+    wallet = _WizardWallet(tmp_path, "Balance: 0 nicks", "Balance: 0 nicks")
+    answers = iter([True, False])
+    monkeypatch.setattr(wizard, "confirm", lambda p: next(answers))
+    state = {
+        "destination": ADDR,
+        "records": [MigrationTx(tx_a, 1, 2), MigrationTx(tx_b, 1, 2)],
+    }
+    wizard.stage_broadcast(wallet, state)
+    assert wallet.sent == ["a.tx"]
+    assert [name for name, _ in state["tx_ids"]] == ["a.tx"]
+
+
+def test_wizard_verify_rejects_unfunded_v1(tmp_path, monkeypatch):
+    import migrate_wizard as wizard
+
+    wallet = _WizardWallet(tmp_path, "Balance: 0 nicks", "Balance: 0 nicks")
+    monkeypatch.setattr(wizard, "confirm", lambda p: False)
+    state = {
+        "destination": ADDR,
+        "v0_master": "MASTER",
+        "records": [MigrationTx(Path("a.tx"), 1, 100)],
+        "tx_ids": [("a.tx", "TX")],
+    }
+    with pytest.raises(SystemExit):
+        wizard.stage_verify(wallet, state)
+
+
+def test_wizard_verify_rejects_nonempty_v0(tmp_path, monkeypatch):
+    import migrate_wizard as wizard
+
+    wallet = _WizardWallet(
+        tmp_path, "Balance: 100 nicks", "Balance: 50 nicks")
+    monkeypatch.setattr(wizard, "confirm", lambda p: False)
+    state = {
+        "destination": ADDR,
+        "v0_master": "MASTER",
+        "records": [MigrationTx(Path("a.tx"), 1, 100)],
+        "tx_ids": [("a.tx", "TX")],
+    }
+    with pytest.raises(SystemExit):
+        wizard.stage_verify(wallet, state)
+
+
+def test_wizard_verify_passes_when_settled(tmp_path, monkeypatch):
+    import migrate_wizard as wizard
+
+    wallet = _WizardWallet(tmp_path, "Balance: 100 nicks", "Balance: 0 nicks")
+    prompts = []
+    monkeypatch.setattr(
+        wizard, "confirm", lambda p: (prompts.append(p), True)[1])
+    state = {
+        "destination": ADDR,
+        "v0_master": "MASTER",
+        "records": [MigrationTx(Path("a.tx"), 1, 100)],
+        "tx_ids": [("a.tx", "TX")],
+    }
+    wizard.stage_verify(wallet, state)
+    assert prompts == []

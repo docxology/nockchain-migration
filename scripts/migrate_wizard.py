@@ -55,14 +55,45 @@ def stage_environment(wallet: Wallet) -> None:
           f"workspace {wallet.workspace} in use.")
 
 
+BASE58_CHARS = set(
+    "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz")
+EXTENDED_KEY_PREFIXES = (
+    "zprv", "zpub", "xprv", "xpub", "yprv", "ypub", "tprv", "tpub")
+
+
+def is_p2pkh_candidate(token: str) -> bool:
+    """True for P2PKH-shaped base58 tokens, not keys or transaction ids."""
+    return (
+        25 <= len(token) <= 60
+        and not token.startswith(EXTENDED_KEY_PREFIXES)
+        and set(token) <= BASE58_CHARS
+    )
+
+
 def addresses(text: str) -> list[str]:
-    """Extract base58 address tokens (25+ chars, no I l 0 O) from output."""
+    """Extract base58 address candidates from wallet output.
+
+    Wallet labels (e.g. '- Address: <b58>') are preferred, but any base58
+    token is accepted only when it has a P2PKH-like length and is not an
+    extended key (zprv/zpub/...). 64-character transaction ids are rejected.
+    """
     import re
 
-    seen = []
-    for tok in re.findall(r"[1-9A-HJ-NP-Za-km-z]{25,}", text):
-        if tok not in seen:
+    seen: list[str] = []
+
+    def add(tok: str) -> None:
+        if is_p2pkh_candidate(tok) and tok not in seen:
             seen.append(tok)
+
+    labeled = re.findall(
+        r"(?im)^\s*(?:[-*]\s*)?"
+        r"(?:address|p2pkh|pkh|master(?:\s+\d+)?)\s*[:=]\s*(\S+)\s*$",
+        text,
+    )
+    for tok in labeled:
+        add(tok)
+    for tok in re.findall(r"[1-9A-HJ-NP-Za-km-z]{25,}", text):
+        add(tok)
     return seen
 
 
@@ -157,8 +188,7 @@ def stage_destination(wallet: Wallet, state: dict) -> None:
             print("Could not unambiguously read the new v1 address from "
                   "keygen output. Copy the 'Address' value printed above.")
             address = ask("New v1 P2PKH address")
-    if len(address) < 25 or set(address) - set(
-            "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"):
+    if not is_p2pkh_candidate(address):
         print(f"✗ '{address}' is not a valid base58 P2PKH address. Aborting "
               "rather than confirming garbage.")
         raise SystemExit(2)
@@ -235,6 +265,10 @@ def stage_broadcast(wallet: Wallet, state: dict) -> None:
                   "balance in Stage 6 / later with list-notes.")
         tx_ids.append((r.tx_path.name, tx_id))
     state["tx_ids"] = tx_ids
+    if not tx_ids:
+        print("\n✗ No transactions were broadcast (all declined). "
+              "Nothing was migrated — not declaring completion.")
+        raise SystemExit(5)
 
 
 # ── Stage 6: verify ──────────────────────────────────────────────────────
@@ -244,12 +278,14 @@ def stage_verify(wallet: Wallet, state: dict) -> None:
     wallet.run("set-active-master-address", v1)
     print("— v1 side —")
     print(wallet.list_notes())
-    print(wallet.show_balance())
+    v1_balance = cli.parse_balance_nicks(wallet.show_balance())
+    print(f"v1 balance: {format_amount(v1_balance)}")
     v0 = state["v0_master"]
     wallet.run("set-active-master-address", v0)
     print("— v0 side (expect no spendable notes) —")
     print(wallet.list_notes())
-    print(wallet.show_balance())
+    v0_balance = cli.parse_balance_nicks(wallet.show_balance())
+    print(f"v0 balance: {format_amount(v0_balance)}")
     wallet.run("set-active-master-address", v1)  # leave on v1 (runbook)
     backup = wallet.export_keys()
     print(f"✓ Final backup fresh: {backup}")
@@ -260,6 +296,28 @@ def stage_verify(wallet: Wallet, state: dict) -> None:
     print("  • Keep the new v1 seed phrase written down.")
     print("  • Scrub ./txs/ only after you confirm everything settled.")
     print("  • Active master left on the v1 address.")
+
+    expected = sum(r.expected_nicks for r in state.get("records", []))
+    problems: list[str] = []
+    if expected and v1_balance < expected:
+        problems.append(
+            f"v1 balance {format_amount(v1_balance)} is below the expected "
+            f"migrated amount {format_amount(expected)}")
+    elif v1_balance == 0:
+        problems.append("v1 balance is zero — no funds have settled")
+    if v0_balance > 0:
+        problems.append(
+            f"v0 side still holds {format_amount(v0_balance)} in spendable "
+            "notes")
+    if problems:
+        print("\n✗ VERIFICATION FAILED — migration is not proven complete:")
+        for problem in problems:
+            print(f"  • {problem}")
+        print("  Wait for settlement / inspect the transactions before "
+              "declaring completion.")
+        if not confirm("I inspected these balances and still want to declare "
+                       "the migration complete?"):
+            raise SystemExit(6)
 
 
 def main(argv: list[str]) -> int:
