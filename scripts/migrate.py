@@ -60,13 +60,16 @@ def main(argv: list[str]) -> int:
     if args.command == "sweep":
         balance = cli.parse_balance_nicks(wallet.show_balance())
         records = cli.phase_4_sweep(wallet, args.destination, balance)
-        save_sweep_records(wallet.workspace / SIDECAR_NAME, records, balance)
+        save_sweep_records(
+            wallet.workspace / SIDECAR_NAME, records, balance,
+            args.destination)
         return 0
 
     if args.command == "broadcast":
         try:
             records = load_sweep_records(
-                wallet.workspace / SIDECAR_NAME, wallet.workspace / "txs")
+                wallet.workspace / SIDECAR_NAME, wallet.workspace / "txs",
+                expected_destination=args.destination)
         except SweepRecordError as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
             return 2

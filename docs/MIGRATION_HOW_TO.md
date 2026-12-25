@@ -27,6 +27,9 @@ backup → sweep + reconciliation → gated broadcast → verify). Re-running
 restarts the workflow from Stage 1 rather than skipping completed stages. Pass
 `--destination <v1-p2pkh-b58>` to reuse a previously recorded v1 address;
 otherwise Stage 3 generates a new v1 key and Stage 4 re-runs the sweep.
+Declining every broadcast exits non-zero without the completion banner, and
+Stage 6 requires the v1 balance to be funded with no spendable v0 notes left
+(or an explicit acknowledgement) before declaring completion.
 The manual phase-by-phase commands below remain valid and are documented for
 operators who prefer one phase at a time.
 
@@ -142,8 +145,9 @@ What happens:
 3. The driver **reconciles**: sum(expected migrated) must equal
    pre-migration balance minus fees. On mismatch it exits non-zero and
    nothing can be broadcast. Do not bypass this check. After reconciliation
-   passes, the driver writes the verified fee/amount records to
-   `sweep-records.json` in the workspace for the standalone broadcast command.
+   passes, the driver writes the verified fee/amount records and the sweep
+   destination to `sweep-records.json` in the workspace for the standalone
+   broadcast command.
 
 ## Phase 5 — broadcast (HUMAN GATE per transaction)
 
@@ -153,8 +157,9 @@ uv run ... python scripts/migrate.py broadcast \
 ```
 
 The standalone broadcast command loads `sweep-records.json` written by the
-sweep. If that record is missing, stale (the `.tx` files changed), or does not
-reconcile, the command refuses to proceed with a "re-run sweep" message.
+sweep. If that record is missing, stale (the `.tx` files changed), does not
+reconcile, or was produced for a different `--destination`, the command
+refuses to proceed with a "re-run sweep" message.
 
 For **each** tx file, one at a time:
 
@@ -167,7 +172,9 @@ For **each** tx file, one at a time:
    broadcasts.** Anything else skips the file with a logged reason.
 4. After each broadcast, `tx-accepted` is checked. `true` = the node
    validated the tx — necessary but **not final**; wait for canonical-chain
-   inclusion. `false`/error → do NOT re-broadcast; report, wait, re-check.
+   inclusion. `false` → do NOT re-broadcast; report, wait, re-check. A
+   transient `tx-accepted` error is logged as a warning and the remaining
+   transactions are still attempted; verify the v1 balance manually.
 
 There is no batch/auto-confirm mode and none will be added. Saved tx files
 must never be edited — editing invalidates the signature and risks sending
@@ -202,7 +209,9 @@ Final human tasks (the driver prints these reminders):
 | Sweep finds no spendable notes | watch-only key, wrong active master, or notes already v1 | verify active master is the v0 master; wallet must hold the signing key |
 | Reconciliation mismatch at Phase 4 | fee/amount parse drift or genuine accounting error | STOP; inspect `show-tx` output manually; do not broadcast |
 | Broadcast refuses: no sweep record or stale record | sweep not run in this workspace, or `.tx` files changed | STOP; re-run Phase 4 sweep and reconcile before broadcasting |
+| Broadcast refuses: destination mismatch | `--destination` differs from the sweep that produced the `.tx` files | STOP; re-run Phase 4 sweep with the intended v1 destination |
 | `tx-accepted` false after broadcast | not yet validated or rejected | wait and re-check; never re-broadcast without a decision |
+| `tx-accepted` error after broadcast | transient network/timeout | the broadcast may still have succeeded; wait for settlement and verify the v1 balance manually |
 | Build fails | toolchain mismatch | follow the repo's `rust-toolchain` pin; report exact error |
 | Any command conflicts with the wallet README | README is Tier-1 canonical | surface the discrepancy before proceeding |
 
