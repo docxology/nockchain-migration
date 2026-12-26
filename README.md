@@ -16,3 +16,7 @@ test command, and [manuscript source and build instructions](docs/manuscript/REA
 
 Python 3.15.2 (pinned in `.python-version`) and `uv`. Run the locked offline
 test suite with `uv run --frozen --no-progress pytest -q`.
+
+## License and citation
+
+This repository is released under the [MIT License](LICENSE). Cite the migration tooling using [CITATION.cff](CITATION.cff).

@@ -1,13 +1,20 @@
 {
+  "@context": "https://doi.org/10.5063/schema/codemeta-2.0",
+  "@type": "SoftwareSourceCode",
   "name": "nockchain-migration",
+  "description": "Operator-gated wizard and tooling that implements the Nockchain legacy v0 → v1 P2PKH wallet migration runbook as executable phases.",
   "version": "0.1.0",
   "datePublished": "2026-12-25",
+  "dateModified": "2026-12-26",
   "license": "https://spdx.org/licenses/MIT",
   "codeRepository": "https://github.com/docxology/nockchain-migration",
   "programmingLanguage": "Python",
   "author": [
     {
+      "@type": "Person",
       "name": "Daniel Ari Friedman",
+      "givenName": "Daniel Ari",
+      "familyName": "Friedman",
       "url": "https://orcid.org/0000-0001-6232-9096"
     }
   ]
