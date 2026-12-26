@@ -1,7 +1,15 @@
 # Changelog
 
+All notable changes to `nockchain-migration` are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
 ## [0.1.0] - 2026-12-25
 
 - Gated v0 → v1 P2PKH wallet migration phases, sweep reconciliation, and operator confirmation gates.
 - Expanded test suite across CLI phases, wallet wrapper, and sweep parsing with 90% branch coverage CI gate.
 - Completed citation/release metadata and standalone guide.
+- Adopted the docxology public-repository standard documentation surfaces: guides, API reference index, verification record, compliance profile, and manuscript metadata.
+- Aligned package, citation, changelog, and manuscript metadata at version `0.1.0`.

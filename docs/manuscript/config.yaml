@@ -1,6 +1,7 @@
 paper:
   title: "Operator-Gated Migration of Nockchain Legacy Wallet Notes"
   subtitle: "Implementation and verification notes"
+  version: "0.1.0"
 authors:
   - name: "nockchain-migration contributors"
 publication:
@@ -12,3 +13,11 @@ render:
     slides: false
     docx: false
     epub: false
+
+files:
+  - 00_abstract.md
+  - 01_scope.md
+  - 02_design.md
+  - 03_verification.md
+  - 04_limitations.md
+  - 99_references.md
