@@ -17,4 +17,4 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.2
 
       - name: Test
-        run: uv run --frozen --no-progress pytest -q
+        run: uv run --frozen --no-progress --with pytest-cov python -m pytest -q --cov=nockchain_migration --cov-branch --cov-fail-under=90

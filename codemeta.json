@@ -1,0 +1,14 @@
+{
+  "name": "nockchain-migration",
+  "version": "0.1.0",
+  "datePublished": "2026-12-25",
+  "license": "https://spdx.org/licenses/MIT",
+  "codeRepository": "https://github.com/docxology/nockchain-migration",
+  "programmingLanguage": "Python",
+  "author": [
+    {
+      "name": "Daniel Ari Friedman",
+      "url": "https://orcid.org/0000-0001-6232-9096"
+    }
+  ]
+}

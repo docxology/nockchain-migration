@@ -7,5 +7,7 @@ authors:
     given-names: Daniel Ari
     orcid: "https://orcid.org/0000-0001-6232-9096"
 repository-code: "https://github.com/docxology/nockchain-migration"
+version: 0.1.0
+date-released: 2026-12-25
 abstract: "Operator-gated wizard and tooling for migrating Nockchain wallets from legacy v0 notes to v1 P2PKH addresses"
 license: MIT
