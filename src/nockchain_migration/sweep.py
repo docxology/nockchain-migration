@@ -150,7 +150,7 @@ def load_sweep_records(manifest_path: Path, txs_dir: Path,
                        ) -> list[MigrationTx]:
     """Load sidecar records, refusing missing/stale/unreconciled state.
 
-    When ``expected_destination`` is supplied (standalone broadcast), the
+    When ``expected_destination`` is supplied (broadcast or verify), the
     recorded sweep destination must match it exactly.
     """
     if not manifest_path.exists():
@@ -161,6 +161,8 @@ def load_sweep_records(manifest_path: Path, txs_dir: Path,
         payload = json.loads(manifest_path.read_text())
     except (OSError, json.JSONDecodeError) as exc:
         raise SweepRecordError(f"cannot read sweep record: {exc}") from exc
+    if not isinstance(payload, dict) or not isinstance(payload.get("records"), list):
+        raise SweepRecordError("malformed sweep record")
     if payload.get("version") != 2:
         raise SweepRecordError(
             "unsupported sweep record version — re-run sweep"
@@ -173,7 +175,7 @@ def load_sweep_records(manifest_path: Path, txs_dir: Path,
     if expected_destination is not None and expected_destination != destination:
         raise SweepRecordError(
             f"sweep destination mismatch: sweep recorded {destination}, "
-            f"but broadcast was given {expected_destination} — re-run sweep"
+            f"but received {expected_destination} — re-run sweep"
         )
     records: list[MigrationTx] = []
     for item in payload.get("records", []):

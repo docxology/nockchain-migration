@@ -18,11 +18,15 @@ from __future__ import annotations
 import getpass
 import re
 import sys
+from collections.abc import Callable
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 from .confirm import address_groups, confirm, confirm_destination
-from .sweep import MigrationTx, parse_sweep_output, reconcile, summary_table
+from .sweep import (
+    SIDECAR_NAME, MigrationTx, SweepRecordError, load_sweep_records,
+    parse_sweep_output, reconcile, summary_table,
+)
 from .units import NICKS_PER_NOCK, format_amount
 from .wallet import Wallet, WalletError
 
@@ -174,14 +178,74 @@ def phase_5_broadcast(wallet: Wallet, records: list[MigrationTx],
 
 
 # ── Phase 6 ──────────────────────────────────────────────────────────────
+def _verification_balance(text: str) -> int:
+    """Require a complete balance, never a block height or a partial amount."""
+    rows = re.findall(
+        r"^[ \t]*(?:-[ \t]+)?Balance( \(raw\))?:[ \t]*(.*)$", text, re.M)
+    raw = [amount for label, amount in rows if label]
+    amounts = raw or [amount for _, amount in rows] or [text]
+    nicks = r"[0-9]+(?:\s*nicks?)?"
+    nocks = r"[0-9]+(?:\.[0-9]+)?\s*nocks?(?:\s+(?:\+\s*)?[0-9]+\s*nicks?)?"
+    pattern = nicks if raw else f"{nicks}|{nocks}"
+    if len(amounts) != 1 or not re.fullmatch(pattern, amounts[0].strip()):
+        raise WalletError("Missing, ambiguous or malformed verification balance")
+    return parse_balance_nicks(amounts[0].strip())
+
+
+def verification_balances(wallet: Wallet, v1_address: str, v0_master: str,
+                          report: Callable[[str], None]) -> tuple[int, int]:
+    """Show both note lists and restore v1 even when the v0 query fails."""
+    def inspect(label: str) -> int:
+        report(label)
+        report(wallet.list_notes())
+        balance = wallet.show_balance()
+        report(balance)
+        return _verification_balance(balance)
+
+    wallet.run("set-active-master-address", v1_address)
+    v1_balance = inspect("v1 side:")
+    try:
+        wallet.run("set-active-master-address", v0_master)
+        v0_balance = inspect("v0 side (expect no spendable notes):")
+    finally:
+        try:
+            wallet.run("set-active-master-address", v1_address)
+        except WalletError as exc:
+            raise WalletError(
+                "Could not restore v1. Check the active master before continuing."
+            ) from exc
+    return v1_balance, v0_balance
+
+
+def verification_problems(v1_balance: int, v0_balance: int,
+                          expected: int) -> list[str]:
+    """Report balance discrepancies without inferring chain inclusion."""
+    problems: list[str] = []
+    if v1_balance < expected:
+        problems.append(
+            f"v1 balance {format_amount(v1_balance)} is below the expected "
+            f"migrated amount {format_amount(expected)}")
+    elif v1_balance == 0:
+        problems.append("v1 balance is zero — no funds have settled")
+    if v0_balance:
+        problems.append(f"v0 side still holds {format_amount(v0_balance)}")
+    return problems
+
+
 def phase_6_verify(wallet: Wallet, v1_address: str, v0_master: str) -> None:
-    """Final verification. Leaves active master on the v1 address (runbook)."""
-    wallet.run("set-active-master-address", v1_address)
-    log("v1 side:\n" + wallet.list_notes() + "\n" + wallet.show_balance())
-    wallet.run("set-active-master-address", v0_master)
-    log("v0 side (expect no spendable notes):\n"
-        + wallet.list_notes() + "\n" + wallet.show_balance())
-    wallet.run("set-active-master-address", v1_address)
+    """Require the original sweep and matching balances for standalone verify."""
+    records = load_sweep_records(
+        wallet.workspace / SIDECAR_NAME, wallet.workspace / "txs",
+        expected_destination=v1_address)
+    if any(r.expected_nicks <= 0 or r.fee_nicks < 0 for r in records):
+        raise SweepRecordError("invalid sweep amounts for verification")
+    expected = sum(r.expected_nicks for r in records)
+    balances = verification_balances(wallet, v1_address, v0_master, log)
+    problems = verification_problems(*balances, expected)
+    if problems:
+        raise WalletError("Verification failed. " + ". ".join(problems))
+    log("Balance checks passed. Inspect both note lists and confirm "
+        "canonical-chain inclusion before retiring any records.")
     backup = wallet.export_keys()
     log(f"Final backup fresh: {backup}")
     log("Remind operator: move keys.export + seed records to offline storage; "

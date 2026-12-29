@@ -170,11 +170,12 @@ For **each** tx file, one at a time:
 3. It asks you to confirm that exact file, its fee, its migrated amount, and
    the destination's first-4/last-4 groups. **Only an explicit `yes`
    broadcasts.** Anything else skips the file with a logged reason.
-4. After each broadcast, `tx-accepted` is checked. `true` = the node
-   validated the tx — necessary but **not final**; wait for canonical-chain
-   inclusion. `false` → do NOT re-broadcast; report, wait, re-check. A
-   transient `tx-accepted` error is logged as a warning and the remaining
-   transactions are still attempted; verify the v1 balance manually.
+4. When an ID is available, `tx-accepted` checks whether the node validated
+   the submission. Wait for canonical-chain inclusion even after `true`.
+   On `false` or a query failure, report it and re-check later. If the wizard
+   cannot read an ID, it skips that query and lists the file separately
+   for manual verification. Record the acknowledgement. Do not rebroadcast
+   on the basis of a missing ID or a failed check.
 
 There is no batch/auto-confirm mode and none will be added. Saved tx files
 must never be edited — editing invalidates the signature and risks sending
@@ -188,9 +189,25 @@ uv run ... python scripts/migrate.py verify \
     --destination <v1-p2pkh-b58> --master <legacy-v0-master-b58>
 ```
 
-The driver checks: v1 side shows the migrated balance; v0 side shows no
-spendable notes; a fresh `keys.export` is written; the active master is left
-on the **v1** address.
+Keep the original `sweep-records.json` and `txs/` files from the standalone
+sweep until verification finishes. Standalone `verify` validates the records
+against the destination and files, displays both note lists, and requires a
+v1 balance at least as large as the sum of expected migrated amounts and a
+zero v0 balance. A positive v0 total blocks verification even if some notes
+are unspendable. Missing or stale records, unreadable balances and mismatches
+return a nonzero status. Preserve the original evidence and investigate
+before taking further action. Do not repeat the sweep or broadcast to fix a
+verification failure.
+
+The wizard uses its in-memory sweep records. Both paths attempt to restore
+**v1** even when the v0 inspection fails. If restoring v1 fails, stop and
+check the active master before continuing. Successful standalone verification
+also writes a fresh, nonempty `keys.export`.
+
+**Inspect the displayed notes yourself** for any spendable v0 notes and
+confirm canonical-chain inclusion and the actual credit to v1. Existing v1
+funds can satisfy the balance threshold. A zero exit status alone cannot
+establish settlement.
 
 Final human tasks (the driver prints these reminders):
 

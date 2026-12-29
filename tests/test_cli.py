@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from nockchain_migration import cli
+from nockchain_migration.sweep import SIDECAR_NAME, MigrationTx, save_sweep_records
 from nockchain_migration.wallet import WalletError
 
 
@@ -80,9 +81,16 @@ def test_phase_4_sweep_reconciles_real_output(tmp_path, monkeypatch):
 
 def test_phase_6_verifies_and_restores_v1(tmp_path):
     w = StubWallet(tmp_path)
+    tx = tmp_path / "txs" / "sample.tx"
+    tx.parent.mkdir()
+    tx.write_text("placeholder", encoding="utf-8")
+    save_sweep_records(tmp_path / SIDECAR_NAME, [MigrationTx(tx, 1, 100)], 101, "v1")
+    balances = iter(["Balance: 100 nicks", "Balance: 0 nicks"])
+    w.show_balance = lambda: next(balances)
     cli.phase_6_verify(w, "v1", "v0")
-    assert ("set-active-master-address", "v1") in w.calls
-    assert ("set-active-master-address", "v0") in w.calls
+    assert w.calls == [
+        ("set-active-master-address", master) for master in ("v1", "v0", "v1")
+    ]
 
 
 def test_parse_balance_errors_on_garbage():

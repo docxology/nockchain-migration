@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from nockchain_migration import cli  # noqa: E402
 from nockchain_migration.sweep import (  # noqa: E402
     SIDECAR_NAME, SweepRecordError, load_sweep_records, save_sweep_records)
-from nockchain_migration.wallet import Wallet  # noqa: E402
+from nockchain_migration.wallet import Wallet, WalletError  # noqa: E402
 
 
 def main(argv: list[str]) -> int:
@@ -76,7 +76,16 @@ def main(argv: list[str]) -> int:
         cli.phase_5_broadcast(wallet, records, args.destination)
         return 0
 
-    cli.phase_6_verify(wallet, args.destination, args.master)
+    try:
+        cli.phase_6_verify(wallet, args.destination, args.master)
+    except SweepRecordError:
+        print(f"ERROR: Cannot verify the original {SIDECAR_NAME} and tx files "
+              "for this destination. Preserve them and inspect manually.",
+              file=sys.stderr)
+        return 6
+    except WalletError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 6
     return 0
 
 
