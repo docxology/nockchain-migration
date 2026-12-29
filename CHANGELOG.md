@@ -6,6 +6,16 @@ All notable changes to `nockchain-migration` are documented here. The format fol
 
 ## [Unreleased]
 
+### Fixed
+
+- Standalone verification now checks both balances against the original
+  sweep and fails closed on missing evidence. Both verification paths
+  attempt to restore the v1 master after a failed legacy query.
+- The wizard flags submissions without a readable ID for manual review
+  and skips the acceptance query for those files.
+- Correct the standalone broadcast guidance and remove the duplicate
+  citation version.
+
 ## [0.1.0] - 2026-12-25
 
 - Gated v0 → v1 P2PKH wallet migration phases, sweep reconciliation, and operator confirmation gates.

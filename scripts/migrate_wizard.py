@@ -235,6 +235,7 @@ def stage_broadcast(wallet: Wallet, state: dict) -> None:
     backup = wallet.export_keys()
     print(f"✓ Pre-broadcast backup verified: {backup}\n")
     tx_ids: list[tuple[str, str]] = []
+    missing_ids: list[str] = []
     for r in records:
         print(f"Tx file:   {r.tx_path}")
         print(wallet.run("show-tx", str(r.tx_path)))
@@ -249,12 +250,13 @@ def stage_broadcast(wallet: Wallet, state: dict) -> None:
         import re
 
         ids = re.findall(r"[1-9A-HJ-NP-Za-km-z]{40,}", out)
-        tx_id = ids[-1] if ids else ""
-        if tx_id:
-            print(f"Broadcast tx id: {tx_id}")
-        else:
-            print("Broadcast submitted (wallet acknowledged but printed no "
-                  "tx id). Record the acknowledgement line above.")
+        if not ids:
+            missing_ids.append(r.tx_path.name)
+            print("Broadcast submitted without a readable tx id. Record the "
+                  "acknowledgement and verify manually. Do not re-broadcast.")
+            continue
+        tx_id = ids[-1]
+        print(f"Broadcast tx id: {tx_id}")
         try:
             accepted = wallet.tx_accepted(tx_id)
             print(f"tx-accepted: {accepted}  (validated ≠ final; wait for "
@@ -265,7 +267,8 @@ def stage_broadcast(wallet: Wallet, state: dict) -> None:
                   "balance in Stage 6 / later with list-notes.")
         tx_ids.append((r.tx_path.name, tx_id))
     state["tx_ids"] = tx_ids
-    if not tx_ids:
+    state["missing_ids"] = missing_ids
+    if not tx_ids and not missing_ids:
         print("\n✗ No transactions were broadcast (all declined). "
               "Nothing was migrated — not declaring completion.")
         raise SystemExit(5)
@@ -274,41 +277,22 @@ def stage_broadcast(wallet: Wallet, state: dict) -> None:
 # ── Stage 6: verify ──────────────────────────────────────────────────────
 def stage_verify(wallet: Wallet, state: dict) -> None:
     banner("STAGE 6/6 — VERIFY AND CLOSE OUT")
-    v1 = state["destination"]
-    wallet.run("set-active-master-address", v1)
-    print("— v1 side —")
-    print(wallet.list_notes())
-    v1_balance = cli.parse_balance_nicks(wallet.show_balance())
-    print(f"v1 balance: {format_amount(v1_balance)}")
-    v0 = state["v0_master"]
-    wallet.run("set-active-master-address", v0)
-    print("— v0 side (expect no spendable notes) —")
-    print(wallet.list_notes())
-    v0_balance = cli.parse_balance_nicks(wallet.show_balance())
-    print(f"v0 balance: {format_amount(v0_balance)}")
-    wallet.run("set-active-master-address", v1)  # leave on v1 (runbook)
+    v1_balance, v0_balance = cli.verification_balances(
+        wallet, state["destination"], state["v0_master"], print)
     backup = wallet.export_keys()
     print(f"✓ Final backup fresh: {backup}")
     print("\nOperator reminders:")
     for tx_name, tx_id in state.get("tx_ids", []):
         print(f"  broadcast receipt: {tx_name} → {tx_id}")
+    for tx_name in state.get("missing_ids", []):
+        print(f"  {tx_name} was submitted without a tx id. Verify manually.")
     print("  • Move keys.export and seed-phrase records to offline storage.")
     print("  • Keep the new v1 seed phrase written down.")
     print("  • Scrub ./txs/ only after you confirm everything settled.")
     print("  • Active master left on the v1 address.")
 
     expected = sum(r.expected_nicks for r in state.get("records", []))
-    problems: list[str] = []
-    if expected and v1_balance < expected:
-        problems.append(
-            f"v1 balance {format_amount(v1_balance)} is below the expected "
-            f"migrated amount {format_amount(expected)}")
-    elif v1_balance == 0:
-        problems.append("v1 balance is zero — no funds have settled")
-    if v0_balance > 0:
-        problems.append(
-            f"v0 side still holds {format_amount(v0_balance)} in spendable "
-            "notes")
+    problems = cli.verification_problems(v1_balance, v0_balance, expected)
     if problems:
         print("\n✗ VERIFICATION FAILED — migration is not proven complete:")
         for problem in problems:

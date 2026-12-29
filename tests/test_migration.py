@@ -560,3 +560,154 @@ def test_wizard_verify_passes_when_settled(tmp_path, monkeypatch):
     }
     wizard.stage_verify(wallet, state)
     assert prompts == []
+
+
+def _verification_records(workspace):
+    records = [
+        MigrationTx(_write_tx(workspace / "txs", "a.tx"), 1, 40),
+        MigrationTx(_write_tx(workspace / "txs", "b.tx"), 2, 60),
+    ]
+    save_sweep_records(workspace / "sweep-records.json", records, 103, ADDR)
+    return records
+
+
+def _standalone_verify(wallet, monkeypatch):
+    import migrate
+
+    monkeypatch.setattr(migrate, "Wallet", lambda **kwargs: wallet)
+    return migrate.main(["verify", "--workspace", str(wallet.workspace),
+                         "--destination", ADDR, "--master", "legacy"])
+
+
+@pytest.mark.parametrize(("v1", "v0", "status"), [
+    ("Balance: 100 nicks", "Balance: 0 nicks", 0),
+    ("- Balance: 1 nock 2 nicks\n- Balance (raw): 65538 nicks", "0", 0),
+    ("Balance: 99 nicks", "Balance: 0 nicks", 6),
+    ("Balance: 0 nicks", "Balance: 0 nicks", 6),
+    ("Balance: 100 nicks", "Balance: 1 nick", 6),
+    ("block height 100", "0", 6),
+    ("100", "Balance: 0 nicks\nBalance (raw): unknown", 6),
+    ("100", "Balance: 0 nicks\nBalance: 3 nicks", 6),
+    ("100", "Balance: -1 nicks", 6),
+])
+def test_standalone_verify_checks_sweep_total_and_legacy_balance(
+        tmp_path, monkeypatch, v1, v0, status):
+    _verification_records(tmp_path)
+    wallet = _WizardWallet(tmp_path, v1, v0)
+    exports = []
+    wallet.export_keys = lambda: exports.append(wallet.active)
+    assert _standalone_verify(wallet, monkeypatch) == status
+    assert wallet.active == ADDR
+    assert exports == ([ADDR] if status == 0 else [])
+
+
+@pytest.mark.parametrize("problem", [
+    "missing", "stale", "destination", "unreconciled", "malformed", "zero",
+])
+def test_standalone_verify_refuses_invalid_sweep_before_queries(
+        tmp_path, monkeypatch, problem):
+    wallet = _WizardWallet(tmp_path, "100", "0")
+    if problem != "missing":
+        records = _verification_records(tmp_path)
+        sidecar = tmp_path / "sweep-records.json"
+        payload = json.loads(sidecar.read_text())
+        if problem == "stale":
+            records[0].tx_path.write_text("changed placeholder")
+        elif problem == "destination":
+            payload["destination"] = "a different destination"
+        elif problem == "unreconciled":
+            payload["pre_v0_balance_nicks"] += 2
+        elif problem == "malformed":
+            payload = []
+        elif problem == "zero":
+            payload["records"][0]["expected_nicks"] = 0
+            payload["pre_v0_balance_nicks"] -= 40
+        sidecar.write_text(json.dumps(payload))
+    assert _standalone_verify(wallet, monkeypatch) == 6
+    assert wallet.active is None
+
+
+@pytest.mark.parametrize("entry", ["standalone", "wizard"])
+@pytest.mark.parametrize("failure", ["switch", "notes", "balance", "parse", "restore"])
+def test_verify_restores_v1_after_legacy_errors(tmp_path, entry, failure):
+    import migrate_wizard as wizard
+    from nockchain_migration import cli
+
+    class Interrupted(_WizardWallet):
+        def run(self, *args):
+            if self.active == "legacy" and failure == "restore":
+                raise WalletError("restore error")
+            super().run(*args)
+            if self.active == "legacy" and failure == "switch":
+                raise WalletError("switch error")
+
+        def list_notes(self):
+            if self.active == "legacy" and failure == "notes":
+                raise WalletError("notes error")
+            return ""
+
+        def show_balance(self):
+            if self.active == "legacy" and failure == "balance":
+                raise WalletError("balance error")
+            return super().show_balance()
+
+        def export_keys(self):
+            pytest.fail("a failed query or restore must stop closeout")
+
+    records = _verification_records(tmp_path)
+    wallet = Interrupted(tmp_path, "100", "unknown" if failure == "parse" else "0")
+    with pytest.raises(WalletError) as exc:
+        if entry == "standalone":
+            cli.phase_6_verify(wallet, ADDR, "legacy")
+        else:
+            wizard.stage_verify(wallet, {
+                "destination": ADDR, "v0_master": "legacy", "records": records,
+            })
+    if failure == "restore":
+        assert "Could not restore v1" in str(exc.value)
+    else:
+        assert wallet.active == ADDR
+        expected = "malformed" if failure == "parse" else failure
+        assert expected in str(exc.value)
+
+
+@pytest.mark.parametrize("has_second_id", [False, True])
+def test_wizard_submission_without_id_needs_manual_verification(
+        tmp_path, monkeypatch, capsys, has_second_id):
+    import migrate_wizard as wizard
+
+    class Acknowledged(_WizardWallet):
+        def send_tx(self, path):
+            self.sent.append(path.name)
+            return "acknowledged" if path.name == "a.tx" else "1" * 44
+
+        def tx_accepted(self, tx_id):
+            assert tx_id == "1" * 44
+            return True
+
+    wallet = Acknowledged(tmp_path, "100", "0")
+    records = [MigrationTx(Path("a.tx"), 1, 40)]
+    if has_second_id:
+        records.append(MigrationTx(Path("b.tx"), 1, 60))
+    prompts = []
+
+    def decision(prompt):
+        prompts.append(prompt)
+        return prompt in {"Broadcast a.tx?", "Broadcast b.tx?"}
+
+    monkeypatch.setattr(wizard, "confirm", decision)
+    state = {"destination": ADDR, "v0_master": "legacy", "records": records}
+    wizard.stage_broadcast(wallet, state)
+    assert wallet.sent == [r.tx_path.name for r in records]
+    assert prompts == [f"Broadcast {name}?" for name in wallet.sent]
+    assert state["tx_ids"] == ([("b.tx", "1" * 44)] if has_second_id else [])
+    assert state["missing_ids"] == ["a.tx"]
+    output = capsys.readouterr().out
+    assert "verify manually" in output
+    assert "all declined" not in output
+    assert "tx-accepted check unavailable" not in output
+    assert ("tx-accepted: True" in output) == has_second_id
+    wizard.stage_verify(wallet, state)
+    reminders = capsys.readouterr().out
+    assert "a.tx was submitted without a tx id" in reminders
+    assert "broadcast receipt: a.tx" not in reminders

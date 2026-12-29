@@ -20,8 +20,9 @@ Read both before touching `src/nockchain_migration/`.
   the v0 master stays active for `migrate-v0-notes`. `keygen` does not
   displace an active master, but keep the order anyway.
 - A failed `sweep.reconcile` stops the sweep and prevents the wizard from
-  reaching broadcast. The standalone broadcast path reads existing files
-  with placeholder amounts. See the [fallback issue](docs/TODO.md).
+  reaching broadcast. Standalone broadcast reloads the reconciled fees and
+  amounts from `sweep-records.json` (version 2). It refuses missing, stale
+  or unreconciled records and a mismatched destination before any send.
 - `parse_balance_nicks` accepts "N nicks", "N.N nocks", or a bare integer
   (nicks). If `show-balance` output format drifts, fix the parser, don't
   special-case.

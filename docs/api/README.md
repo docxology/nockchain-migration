@@ -26,6 +26,12 @@ when it is missing, stale relative to the `.tx` files, or fails reconciliation;
 re-run the sweep if prompted. The operator workflow rechecks that the backup
 exists and is nonempty before broadcast, requires the destination
 character-group confirmation, and prompts for each transaction separately.
+Standalone `verify` also requires that original record and the referenced
+files. It checks the destination, the recorded migrated total against the
+v1 balance, and a zero v0 balance. An invalid record, a balance mismatch
+or a wallet failure returns a nonzero status. The operator still checks the
+displayed notes and chain inclusion. Both verification paths attempt to
+restore the v1 master after inspecting v0.
 Treat wallet diagnostics from key-handling steps as sensitive.
 
 ## Wallet subprocess contract
