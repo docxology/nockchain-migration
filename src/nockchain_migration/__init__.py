@@ -6,4 +6,4 @@ pure logic (units, confirmation, parsing, reconciliation) lives in modules
 importable without the wallet binary.
 """
 
-__version__ = "0.1.0"
+__version__ = "2026.12.30"

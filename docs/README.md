@@ -12,7 +12,12 @@ phase driver and an interactive wizard.
 - [Documentation assets](assets/README.md) describes the editable architecture diagram.
 - [Manuscript and build instructions](manuscript/README.md) explain the design,
   verification evidence, and how to render the manuscript.
-- [Maintenance backlog](TODO.md) records open review findings.
+
+## Maintenance backlog
+
+The [review log](TODO.md) records findings and their resolution. Check the
+[verification guide](verification.md) for the current checks and the
+[changelog](../CHANGELOG.md) for changes by version.
 
 ## Code map
 

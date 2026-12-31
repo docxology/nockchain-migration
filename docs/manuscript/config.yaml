@@ -1,11 +1,14 @@
+manuscript_dir: docs/manuscript
 paper:
   title: "Operator-Gated Migration of Nockchain Legacy Wallet Notes"
   subtitle: "Implementation and verification notes"
-  version: "0.1.0"
+  version: "2026.12.30"
 authors:
   - name: "nockchain-migration contributors"
 publication:
-  date: "2026-11-26"
+  release_status: unreleased
+  visibility: public
+  intended_version: "2026.12.30"
 render:
   formats:
     pdf: true

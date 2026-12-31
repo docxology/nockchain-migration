@@ -1,9 +1,16 @@
 [project]
 name = "nockchain-migration"
-version = "0.1.0"
+version = "2026.12.30"
 description = "Gated driver for the Nockchain legacy v0 -> v1 P2PKH wallet migration"
 requires-python = ">=3.11"
+license = "MIT"
 dependencies = []
+
+[project.urls]
+Repository = "https://github.com/docxology/nockchain-migration"
+Documentation = "https://github.com/docxology/nockchain-migration/tree/main/docs"
+Issues = "https://github.com/docxology/nockchain-migration/issues"
+Changelog = "https://github.com/docxology/nockchain-migration/blob/main/CHANGELOG.md"
 
 [build-system]
 requires = ["hatchling"]
