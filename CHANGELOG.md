@@ -2,9 +2,18 @@
 
 All notable changes to `nockchain-migration` are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
-[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+[calendar versioning](docs/guides/versioning-and-releases.md).
 
 ## [Unreleased]
+
+## [2026.12.30] (planned)
+
+### Changed
+
+- Use calendar versions for development and distinguish planned editions from
+  dated releases in the package, citation and manuscript metadata.
+- Link the API reference to the [maintenance backlog](docs/README.md#maintenance-backlog)
+  and its verification guidance.
 
 ### Fixed
 

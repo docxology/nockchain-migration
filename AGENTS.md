@@ -36,6 +36,12 @@ Read both before touching `src/nockchain_migration/`.
 
 ## Verification
 
+Keep secrets out of tracked files. Never force-push, move tags, bypass
+failing checks, or hand-edit generated artifacts. Regenerate them from
+source and verify the results. Follow the
+[versioning guide](docs/guides/versioning-and-releases.md) for tag
+authorization and preservation.
+
 ```bash
 uv run --frozen --no-progress pytest -q
 ```
